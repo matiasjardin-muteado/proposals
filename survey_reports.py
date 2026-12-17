@@ -341,6 +341,15 @@ def duration(seconds):
     return f"{minutes} min {seconds:02} s" if minutes else f"{seconds} s"
 
 
+def visit_location(visit):
+    if visit.location or not visit.ip_network:
+        return visit.location
+    try:
+        return approximate_location(ipaddress.ip_network(visit.ip_network).network_address)
+    except ValueError:
+        return ""
+
+
 @reports.route("/admin/informes", methods=["GET", "POST"])
 def admin_reports():
     if request.method == "POST":
@@ -427,7 +436,7 @@ def admin_panel(slug):
     return render_template("reports/panel.html", report=report, invites=shown, grouped=grouped, created=created,
                            query=query, opened=opened,
                            password=password if created else None, channels=CHANNELS, local_time=local_time,
-                           duration=duration, state=invite_status, link=public_link)
+                           duration=duration, state=invite_status, link=public_link, location_for=visit_location)
 
 
 @reports.get("/admin/informes/<slug>/sesiones/<visit_id>")
@@ -438,7 +447,7 @@ def admin_visit(slug, visit_id):
     invite = db.session.get(Invitation, visit.invitation_id)
     events = Event.query.filter_by(visit_id=visit_id).order_by(Event.sequence).all()
     return render_template("reports/visit.html", report=report, visit=visit, invite=invite, events=events,
-                           local_time=local_time, duration=duration)
+                           local_time=local_time, duration=duration, location_for=visit_location)
 
 
 def spreadsheet_safe(value):
@@ -461,7 +470,7 @@ def admin_csv(slug):
         s = visit.summary
         writer.writerow(map(spreadsheet_safe, [
             invitation.name, invitation.channel, local_time(visit.started_at), local_time(visit.last_at), visit.device,
-            visit.browser, visit.screen, visit.tz, visit.location, visit.ip_network, visit.origin, s.get("active", 0),
+            visit.browser, visit.screen, visit.tz, visit_location(visit), visit.ip_network, visit.origin, s.get("active", 0),
             format_items(s.get("chapters", {})), format_items(s.get("places", {})), format_items(s.get("scrolls", {})),
         ]))
     return Response("\ufeff" + output.getvalue(), mimetype="text/csv",

@@ -1,6 +1,7 @@
 """Local, approximate IP lookup for report analytics. No IP leaves the service."""
 
 import gzip
+import json
 import os
 import shutil
 import tempfile
@@ -17,6 +18,7 @@ import maxminddb
 _lock = Lock()
 _last_attempt = -3601.0
 _database = Path(os.environ.get("REPORT_GEO_DB", "/tmp/cartago-dbip-city.mmdb"))
+_bundled = Path(__file__).resolve().parent / "geo"
 
 
 def _download():
@@ -57,15 +59,64 @@ def _reader():
     return maxminddb.open_database(str(_database))
 
 
-def approximate_location(ip):
-    warm_location_database()
-    if not ip or not ip.is_global or not _database.exists():
+@lru_cache(maxsize=1)
+def _countries():
+    with gzip.open(_bundled / "dbip-country-lite.mmdb.gz", "rb") as data:
+        return maxminddb.open_database(data, mode=maxminddb.MODE_FD)
+
+
+@lru_cache(maxsize=2)
+def _regional_ranges(version):
+    with gzip.open(_bundled / f"dbip-ciudades-ipv{version}.bin.gz", "rb") as data:
+        return data.read()
+
+
+@lru_cache(maxsize=1)
+def _regional_names():
+    with gzip.open(_bundled / "dbip-nombres.json.gz", "rt", encoding="utf-8") as data:
+        return json.load(data)
+
+
+def _regional_place(ip):
+    address = ip.packed
+    width = len(address)
+    size = 2 * width + 4
+    rows = _regional_ranges(ip.version)
+    left, right = 0, len(rows) // size
+    while left < right:
+        mid = (left + right) // 2
+        offset = mid * size
+        if rows[offset:offset + width] <= address:
+            left = mid + 1
+        else:
+            right = mid
+    if not left:
         return ""
-    try:
-        record = _reader().get(str(ip)) or {}
-    except (OSError, ValueError, maxminddb.InvalidDatabaseError):
+    offset = (left - 1) * size
+    if address > rows[offset + width:offset + 2 * width]:
         return ""
+    name = int.from_bytes(rows[offset + 2 * width:offset + size], "big")
+    return _regional_names()[name]
+
+
+def _format_place(record):
     divisions = record.get("subdivisions") or [{}]
     locations = [record.get("city", {}), divisions[0], record.get("country", {})]
     names = [(loc.get("names") or {}).get("es") or (loc.get("names") or {}).get("en") for loc in locations]
     return ", ".join(dict.fromkeys(name for name in names if name))[:200]
+
+
+def approximate_location(ip):
+    if not ip or not ip.is_global:
+        return ""
+    if _database.exists():
+        try:
+            name = _format_place(_reader().get(str(ip)) or {})
+            if name:
+                return name
+        except (OSError, ValueError, maxminddb.InvalidDatabaseError):
+            pass
+    try:
+        return _regional_place(ip) or _format_place(_countries().get(str(ip)) or {})
+    except (OSError, ValueError, maxminddb.InvalidDatabaseError):
+        return ""

@@ -10,7 +10,7 @@
     <div><dt>Apertura y último registro</dt><dd>{{ local_time(visit.started_at) }} · {{ local_time(visit.last_at) }}</dd></div>
     <div><dt>Tiempo visible</dt><dd>{{ duration(visit.summary.get("active")) }}</dd></div>
     <div><dt>Dispositivo, navegador y pantalla</dt><dd>{{ visit.device }} · {{ visit.browser }} · {{ visit.screen or 'Sin dato' }}</dd></div>
-    <div><dt>Ubicación aproximada y zona horaria</dt><dd>{{ visit.location or 'Sin dato' }} · {{ visit.tz or 'Sin dato' }}</dd></div>
+    <div><dt>Ubicación aproximada y zona horaria</dt><dd>{{ location_for(visit) or 'Sin dato' }} · {{ visit.tz or 'Sin dato' }}</dd></div>
     <div><dt>Red IP</dt><dd>{{ visit.ip_network or 'Sin dato' }}</dd></div>
     <div><dt>Canal del enlace y origen detectado</dt><dd>{{ invite.channel }} · {{ visit.origin or 'Sin origen informado' }}</dd></div>
   </dl>

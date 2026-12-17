@@ -75,7 +75,7 @@ Clave {{ password }}</textarea>
       <div class="table-wrap"><table>
         <thead><tr><th>Apertura</th><th>Dispositivo</th><th>Ubicación aproximada</th><th>Tiempo visible</th><th>Capítulos</th><th></th></tr></thead>
         <tbody>{% for visit in visits %}
-        <tr><td>{{ local_time(visit.started_at) }}</td><td>{{ visit.device }} · {{ visit.browser }}</td><td>{{ visit.location or 'Sin dato' }}</td>
+        <tr><td>{{ local_time(visit.started_at) }}</td><td>{{ visit.device }} · {{ visit.browser }}</td><td>{{ location_for(visit) or 'Sin dato' }}</td>
           <td>{{ duration(visit.summary.get("active")) }}</td><td>{{ visit.summary.get("chapters", {})|length }}</td>
           <td><a href="{{ url_for('reports.admin_visit', slug=report.slug, visit_id=visit.id) }}">Ver recorrido</a></td></tr>
         {% endfor %}</tbody>
