@@ -35,6 +35,7 @@ Clave {{ password }}</textarea>
 <section class="card">
   <h2>Destinatarios y lecturas</h2>
   <p class="report-muted">Las horas se muestran en horario de Salta. El tiempo visible se pausa si el informe queda en segundo plano o hay inactividad prolongada.</p>
+  <p class="report-muted">Las etiquetas describen actividad del acceso. Un vistazo inicial es una visita de menos de 30 segundos a un solo capítulo. Marcá el envío para medir la demora hasta la primera apertura.</p>
   <form method="get" class="report-toolbar">
     <label for="q">Destinatario</label><input class="report-search" id="q" name="q" value="{{ query }}" maxlength="120">
     <label for="opened">Aperturas</label><select id="opened" name="opened">
@@ -45,11 +46,15 @@ Clave {{ password }}</textarea>
   </form>
   {% for inv in invites %}
     {% set visits = grouped[inv.id] %}
+    {% set delivery = deliveries.get(inv.id) %}
+    {% set elapsed = delay(inv, delivery) %}
     <article class="report-recipient">
       <header>
         <div><h3>{{ inv.name }}</h3><p>{{ state(inv) }} · {{ inv.channel }} · vence {{ local_time(inv.expires_at) }}</p></div>
-        <div><b>{{ visits|length }} {% if visits|length == 1 %}apertura{% else %}aperturas{% endif %}</b>
-        {% if visits %}<p>Última {{ local_time(visits[0].started_at) }}</p>{% else %}<p>Pendiente de apertura</p>{% endif %}</div>
+        <div><b>{{ visits|length }} {% if visits|length == 1 %}apertura{% else %}aperturas{% endif %} · {{ reading_label(visits) }}</b>
+          {% if visits %}<p>Última {{ local_time(visits[0].started_at) }}</p>{% endif %}
+          {% if delivery %}<p>Envío registrado {{ local_time(delivery.sent_at) }}{% if elapsed %} · abrió en {{ elapsed }}{% endif %}</p>{% endif %}
+        </div>
       </header>
       <div class="report-toolbar">
         <input id="invite-{{ inv.id }}" class="report-link" value="{{ link(report, inv) }}" readonly aria-label="Enlace para {{ inv.name }}">
@@ -57,6 +62,7 @@ Clave {{ password }}</textarea>
         <form method="post">
           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="invite" value="{{ inv.public_id }}">
+          {% if not delivery %}<button class="btn btn-ghost" name="action" value="mark_sent">Marcar enviado</button>{% endif %}
           {% if state(inv) == "Habilitado" %}<button class="btn btn-ghost" name="action" value="pause">Pausar acceso</button>
           {% elif state(inv) == "Pausado" %}<button class="btn btn-ghost" name="action" value="resume">Reactivar acceso</button>{% endif %}
           {% if state(inv) != "Vencido" %}<button class="btn btn-ghost" name="action" value="rotate">Generar otra clave</button>{% endif %}
@@ -73,10 +79,13 @@ Clave {{ password }}</textarea>
       </details>
       {% if visits %}
       <div class="table-wrap"><table>
-        <thead><tr><th>Apertura</th><th>Dispositivo</th><th>Ubicación aproximada</th><th>Tiempo visible</th><th>Capítulos</th><th></th></tr></thead>
+        <thead><tr><th>Apertura</th><th>Dispositivo</th><th>Ubicación aproximada</th><th>Tiempo visible</th><th>Capítulos</th><th>Acciones</th><th></th></tr></thead>
         <tbody>{% for visit in visits %}
-        <tr><td>{{ local_time(visit.started_at) }}</td><td>{{ visit.device }} · {{ visit.browser }}</td><td>{{ location_for(visit) or 'Sin dato' }}</td>
+        {% set client = visit.summary.get("client", {}) %}
+        {% set actions = activity_counts.get(visit.id, {}) %}
+        <tr><td>{{ local_time(visit.started_at) }}</td><td>{{ visit.device }} · {{ visit.browser }}{% if client.get("model") %} · {{ client.model }}{% endif %}</td><td>{{ location_for(visit) or 'Sin dato' }}</td>
           <td>{{ duration(visit.summary.get("active")) }}</td><td>{{ visit.summary.get("chapters", {})|length }}</td>
+          <td>{{ actions.get("copy_selection", 0) }} copias · {{ actions.get("print_open", 0) }} vistas de impresión</td>
           <td><a href="{{ url_for('reports.admin_visit', slug=report.slug, visit_id=visit.id) }}">Ver recorrido</a></td></tr>
         {% endfor %}</tbody>
       </table></div>

@@ -28,7 +28,21 @@ reports = Blueprint("reports", __name__)
 PUBLIC_ORIGIN = "https://documentos.grupocartago.com"
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 CHANNELS = ("WhatsApp", "Correo", "Otro")
-EVENTS = {"start", "chapter", "click", "details", "filter", "scroll", "heartbeat", "hidden", "visible", "exit"}
+EVENTS = {"start", "chapter", "click", "details", "filter", "scroll", "heartbeat", "hidden", "visible", "exit",
+          "print_open", "print_close", "copy_selection", "device_info"}
+ACTIVITY_LABELS = {
+    "start": "Abrió", "chapter": "Cambió de capítulo", "click": "Seleccionó", "details": "Cambió el detalle",
+    "filter": "Cambió un filtro", "scroll": "Avanzó en la página", "hidden": "Pasó a segundo plano",
+    "visible": "Volvió al informe", "exit": "Salió", "print_open": "Abrió la vista de impresión",
+    "print_close": "Cerró la vista de impresión", "copy_selection": "Copió una selección",
+}
+PRINT_POLICY = """<style>
+#report-print-policy { display: none; }
+@media print {
+  html body > :not(#report-print-policy) { display: none !important; }
+  html body > #report-print-policy { display: block !important; font: 16px/1.5 system-ui, sans-serif; color: #222; }
+}
+</style><div id="report-print-policy">CARTAGO Encuestas · El informe se consulta desde el enlace protegido.</div>"""
 SALTA = ZoneInfo("America/Argentina/Salta")
 TRACK_LIMIT = 20000
 GUEST_LIFETIME = timedelta(hours=12)
@@ -97,6 +111,12 @@ class Attempt(db.Model):
     window = db.Column(db.Integer, primary_key=True)
     network_key = db.Column(db.String(64), primary_key=True)
     count = db.Column(db.Integer, nullable=False)
+
+
+class Delivery(db.Model):
+    __tablename__ = "survey_report_deliveries"
+    invitation_id = db.Column(db.Integer, db.ForeignKey(Invitation.id), primary_key=True)
+    sent_at = db.Column(db.DateTime, nullable=False, default=now)
 
 
 def insert_for(model):
@@ -209,6 +229,8 @@ def read_report(slug, public_id):
     html = re.sub(r"<script(?=[\s>])", lambda _: f'<script nonce="{nonce}"', report.html, flags=re.I)
     collector = url_for("static", filename="report-reader.js")
     tag = f'<script nonce="{nonce}" src="{collector}" defer></script>'
+    if 'id="report-print-policy"' not in html:
+        tag = PRINT_POLICY + tag
     html = re.sub(r"</body\s*>", lambda match: tag + match.group(), html, count=1, flags=re.I)
     result = Response(html, mimetype="text/html")
     result.headers["Content-Security-Policy"] = (
@@ -261,6 +283,24 @@ def clean_times(value):
     return {compact(name, 120): value_int(seconds, 43200) for name, seconds in list(value.items())[:100] if name.strip()}
 
 
+def client_details(data, ua):
+    hints = data if isinstance(data, dict) else {}
+    platform = compact(hints.get("platform"), 40)
+    ua = ua.lower()
+    if not platform:
+        for marker, name in (("iphone", "iOS"), ("ipad", "iPadOS"), ("android", "Android"),
+                             ("windows", "Windows"), ("macintosh", "macOS"), ("linux", "Linux")):
+            if marker in ua:
+                platform = name
+                break
+    return {
+        "platform": platform,
+        "model": compact(hints.get("model"), 80),
+        "viewport": compact(hints.get("viewport"), 25),
+        "orientation": hints.get("orientation") if hints.get("orientation") in ("Vertical", "Horizontal") else "",
+    }
+
+
 @reports.post("/informes/<slug>/<public_id>/actividad")
 def activity(slug, public_id):
     report, invitation = invitation_by_link(slug, public_id)
@@ -301,7 +341,7 @@ def activity(slug, public_id):
     if not visit or visit.invitation_id != invitation.id or visit.generation != invitation.generation:
         return jsonify(error="visit"), 409
     chapter = compact(payload.get("chapter"), 100)
-    label = compact(payload.get("label"), 160)
+    label = "" if kind in {"print_open", "print_close", "copy_selection", "device_info"} else compact(payload.get("label"), 160)
     event = insert_for(Event).values(visit_id=visit_id, sequence=sequence, kind=kind, chapter=chapter, label=label, at=timestamp)
     db.session.execute(event.on_conflict_do_nothing(index_elements=[Event.visit_id, Event.sequence]))
     summary = {
@@ -309,6 +349,8 @@ def activity(slug, public_id):
         "chapters": clean_times(payload.get("chapters")),
         "places": clean_times(payload.get("places")),
         "scrolls": {key: min(100, number) for key, number in clean_times(payload.get("scrolls")).items()},
+        "current": chapter,
+        "client": client_details(payload.get("client"), request.headers.get("User-Agent", "")),
     }
     db.session.execute(update(Visit).where(Visit.id == visit_id, Visit.last_sequence < sequence).values(
         last_at=timestamp, last_sequence=sequence, summary=summary,
@@ -339,6 +381,37 @@ def local_time(value):
 def duration(seconds):
     minutes, seconds = divmod(seconds or 0, 60)
     return f"{minutes} min {seconds:02} s" if minutes else f"{seconds} s"
+
+
+def opening_delay(invitation, delivery):
+    if not delivery or not invitation.first_opened_at or invitation.first_opened_at < delivery.sent_at:
+        return ""
+    return duration(int((invitation.first_opened_at - delivery.sent_at).total_seconds()))
+
+
+def reading_label(visits):
+    if not visits:
+        return "Sin apertura"
+    if len(visits) > 1:
+        return "Volvió a abrir"
+    first = visits[0].summary
+    if first.get("active", 0) < 30 and len(first.get("chapters", {})) <= 1:
+        return "Vistazo inicial"
+    if len(first.get("chapters", {})) >= 3:
+        return "Recorrió varios capítulos"
+    return "Exploró el informe"
+
+
+def event_totals(visit_ids):
+    if not visit_ids:
+        return {}
+    rows = db.session.execute(select(Event.visit_id, Event.kind, db.func.count()).where(
+        Event.visit_id.in_(visit_ids), Event.kind.in_(("copy_selection", "print_open")),
+    ).group_by(Event.visit_id, Event.kind))
+    counts = {}
+    for visit_id, kind, count in rows:
+        counts.setdefault(visit_id, {})[kind] = count
+    return counts
 
 
 def visit_location(visit):
@@ -418,6 +491,9 @@ def admin_panel(slug):
                 if not name:
                     abort(400, "Ingresá el nombre del destinatario.")
                 invitation.name = name
+            elif action == "mark_sent":
+                stmt = insert_for(Delivery).values(invitation_id=invitation.id, sent_at=now())
+                db.session.execute(stmt.on_conflict_do_nothing(index_elements=[Delivery.invitation_id]))
             else:
                 abort(400)
         db.session.commit()
@@ -429,6 +505,9 @@ def admin_panel(slug):
     grouped = {inv.id: [] for inv in invites}
     for visit in visits:
         grouped[visit.invitation_id].append(visit)
+    deliveries = {item.invitation_id: item for item in Delivery.query.join(
+        Invitation, Invitation.id == Delivery.invitation_id).filter(Invitation.report_id == report.id)}
+    counts = event_totals([visit.id for visit in visits])
     query = compact(request.args.get("q"), 120)
     opened = request.args.get("opened", "")
     shown = [inv for inv in invites if query.casefold() in inv.name.casefold() and
@@ -436,7 +515,8 @@ def admin_panel(slug):
     return render_template("reports/panel.html", report=report, invites=shown, grouped=grouped, created=created,
                            query=query, opened=opened,
                            password=password if created else None, channels=CHANNELS, local_time=local_time,
-                           duration=duration, state=invite_status, link=public_link, location_for=visit_location)
+                           duration=duration, state=invite_status, link=public_link, location_for=visit_location,
+                           deliveries=deliveries, delay=opening_delay, reading_label=reading_label, activity_counts=counts)
 
 
 @reports.get("/admin/informes/<slug>/sesiones/<visit_id>")
@@ -447,7 +527,8 @@ def admin_visit(slug, visit_id):
     invite = db.session.get(Invitation, visit.invitation_id)
     events = Event.query.filter_by(visit_id=visit_id).order_by(Event.sequence).all()
     return render_template("reports/visit.html", report=report, visit=visit, invite=invite, events=events,
-                           local_time=local_time, duration=duration, location_for=visit_location)
+                           local_time=local_time, duration=duration, location_for=visit_location,
+                           activity_labels=ACTIVITY_LABELS)
 
 
 def spreadsheet_safe(value):
@@ -461,17 +542,27 @@ def admin_csv(slug):
     writer = csv.writer(output)
     writer.writerow(["Destinatario", "Canal del enlace", "Inicio (Salta)", "Último registro (Salta)", "Dispositivo",
                      "Navegador", "Pantalla", "Zona horaria", "Ubicación aproximada", "Red IP", "Origen",
-                     "Tiempo visible (s)", "Segundos por capítulo", "Segundos por bloque", "Avance por capítulo"])
-    visits = db.session.execute(select(Visit, Invitation).join(Invitation, Invitation.id == Visit.invitation_id)
-                                .where(Invitation.report_id == report.id).order_by(Visit.started_at.desc()))
+                     "Tiempo visible (s)", "Segundos por capítulo", "Segundos por bloque", "Avance por capítulo",
+                     "Sistema operativo", "Modelo informado", "Ventana visible", "Orientación", "Último capítulo",
+                     "Copias de selección", "Vistas de impresión", "Envío marcado (Salta)", "Demora hasta primera apertura"])
+    visits = db.session.execute(select(Visit, Invitation, Delivery)
+                                .join(Invitation, Invitation.id == Visit.invitation_id)
+                                .outerjoin(Delivery, Delivery.invitation_id == Invitation.id)
+                                .where(Invitation.report_id == report.id).order_by(Visit.started_at.desc())).all()
+    counts = event_totals([visit.id for visit, _, _ in visits])
     def format_items(items):
         return " | ".join(f"{name}: {value}" for name, value in items.items())
-    for visit, invitation in visits:
+    for visit, invitation, delivery in visits:
         s = visit.summary
+        client = s.get("client", {})
+        events = counts.get(visit.id, {})
         writer.writerow(map(spreadsheet_safe, [
             invitation.name, invitation.channel, local_time(visit.started_at), local_time(visit.last_at), visit.device,
             visit.browser, visit.screen, visit.tz, visit_location(visit), visit.ip_network, visit.origin, s.get("active", 0),
             format_items(s.get("chapters", {})), format_items(s.get("places", {})), format_items(s.get("scrolls", {})),
+            client.get("platform", ""), client.get("model", ""), client.get("viewport", ""), client.get("orientation", ""),
+            s.get("current", ""), events.get("copy_selection", 0), events.get("print_open", 0),
+            local_time(delivery.sent_at) if delivery else "", opening_delay(invitation, delivery),
         ]))
     return Response("\ufeff" + output.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="{slug}-lecturas.csv"'})

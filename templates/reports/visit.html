@@ -6,10 +6,14 @@
 <p class="report-toolbar"><a class="btn btn-ghost" href="{{ url_for('reports.admin_panel', slug=report.slug) }}">Volver a destinatarios</a></p>
 <section class="card">
   <h2>Sesión de lectura</h2>
+  {% set client = visit.summary.get("client", {}) %}
   <dl class="report-facts">
     <div><dt>Apertura y último registro</dt><dd>{{ local_time(visit.started_at) }} · {{ local_time(visit.last_at) }}</dd></div>
     <div><dt>Tiempo visible</dt><dd>{{ duration(visit.summary.get("active")) }}</dd></div>
     <div><dt>Dispositivo, navegador y pantalla</dt><dd>{{ visit.device }} · {{ visit.browser }} · {{ visit.screen or 'Sin dato' }}</dd></div>
+    <div><dt>Sistema operativo y modelo</dt><dd>{{ client.get("platform") or "Sin dato" }} · {{ client.get("model") or "Modelo no informado" }}</dd></div>
+    <div><dt>Ventana y orientación</dt><dd>{{ client.get("viewport") or "Sin dato" }} · {{ client.get("orientation") or "Sin dato" }}</dd></div>
+    <div><dt>Último capítulo</dt><dd>{{ visit.summary.get("current") or "Sin dato" }}</dd></div>
     <div><dt>Ubicación aproximada y zona horaria</dt><dd>{{ location_for(visit) or 'Sin dato' }} · {{ visit.tz or 'Sin dato' }}</dd></div>
     <div><dt>Red IP</dt><dd>{{ visit.ip_network or 'Sin dato' }}</dd></div>
     <div><dt>Canal del enlace y origen detectado</dt><dd>{{ invite.channel }} · {{ visit.origin or 'Sin origen informado' }}</dd></div>
@@ -34,10 +38,10 @@
 </section>
 <section class="card">
   <h2>Actividad</h2>
-  {% set labels = {"start":"Abrió", "chapter":"Cambió de capítulo", "click":"Seleccionó", "details":"Cambió el detalle", "filter":"Cambió un filtro", "scroll":"Avanzó en la página", "hidden":"Pasó a segundo plano", "visible":"Volvió al informe", "exit":"Salió"} %}
+  <p class="report-muted">La impresión registra la vista del navegador. La copia registra el gesto sin guardar el texto.</p>
   <div class="table-wrap"><table><thead><tr><th>Hora</th><th>Acción</th><th>Capítulo</th><th>Detalle</th></tr></thead><tbody>
-    {% for event in events if event.kind in labels %}
-      <tr><td>{{ local_time(event.at) }}</td><td>{{ labels[event.kind] }}</td><td>{{ event.chapter }}</td><td>{{ event.label }}</td></tr>
+    {% for event in events if event.kind in activity_labels %}
+      <tr><td>{{ local_time(event.at) }}</td><td>{{ activity_labels[event.kind] }}</td><td>{{ event.chapter }}</td><td>{{ event.label }}</td></tr>
     {% endfor %}
   </tbody></table></div>
 </section>

@@ -10,6 +10,7 @@
 </div>
 <div class="card">
   <div class="card-title">Publicar un informe</div>
+  <p>Subí un HTML autónomo con los estilos, las imágenes y los gráficos incluidos. Los bloques marcados con <code>data-track-section</code> aparecen con su nombre en el recorrido.</p>
   <form method="post" enctype="multipart/form-data">
     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
     <div class="form-group"><label for="title">Título</label><input id="title" name="title" maxlength="160" required></div>

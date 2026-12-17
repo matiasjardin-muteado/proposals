@@ -549,6 +549,17 @@ def inject_tracking(html_content, documento_id):
     collectMarkers();
   }});
 
+  // Survey reports replace their chapter DOM when the hash changes.
+  if (document.querySelector('#page [data-track-section]')) {{
+    window.addEventListener('hashchange', function() {{
+      addActiveTime();
+      window.requestAnimationFrame(function() {{
+        collectMarkers();
+        track('section_view', {{section: currentSection}});
+      }});
+    }});
+  }}
+
   window.addEventListener('beforeunload', function() {{
     addActiveTime();
     send(BASE + '/t/event', {{

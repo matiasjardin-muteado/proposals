@@ -44,6 +44,8 @@ class ReportTrackingTest(unittest.TestCase):
             invitation = Invitation.query.one()
             invite_id = invitation.public_id
             self.assertNotEqual(invitation.password_hash, password)
+        sent = admin.post(panel, data={"_csrf_token": csrf(admin.get(panel)), "action": "mark_sent", "invite": invite_id})
+        self.assertEqual(sent.status_code, 303)
         url = f"/informes/prueba/{invite_id}"
         start = guest.get(url)
         self.assertNotIn(b"Contenido reservado", start.data)
@@ -54,6 +56,8 @@ class ReportTrackingTest(unittest.TestCase):
         report = guest.get(url)
         self.assertIn(b"Contenido reservado", report.data)
         self.assertIn(b"report-reader.js", report.data)
+        self.assertIn(b'id="report-print-policy"', report.data)
+        self.assertNotIn(b"Descargar", report.data)
         self.assertIn("no-store", report.headers["Cache-Control"])
         self.assertEqual(guest.post(url + "/actividad", json=payload, headers={"Origin":"https://elsewhere.example"}).status_code, 403)
         for _ in range(2):
@@ -63,13 +67,22 @@ class ReportTrackingTest(unittest.TestCase):
                     "scrolls": {"Cruces": 95}}
         self.assertEqual(guest.post(url + "/actividad", json=snapshot).status_code, 204)
         self.assertEqual(guest.post(url + "/actividad", json={**snapshot, "sequence": 2, "active": 2}).status_code, 204)
+        expanded = {**snapshot, "sequence": 4, "kind": "copy_selection", "label": "Texto que no se debe registrar",
+                    "client": {"platform": "Android", "model": "Pixel 9", "viewport": "393×852", "orientation": "Vertical"}}
+        self.assertEqual(guest.post(url + "/actividad", json=expanded).status_code, 204)
+        self.assertEqual(guest.post(url + "/actividad", json={**expanded, "sequence": 5, "kind": "print_open"}).status_code, 204)
+        self.assertEqual(guest.post(url + "/actividad", json={**expanded, "sequence": 6, "kind": "download"}).status_code, 400)
         with app.app_context():
             self.assertEqual(Visit.query.one().summary["active"], 8)
             self.assertEqual(Visit.query.one().device, "Celular")
-            self.assertEqual(Event.query.count(), 3)
+            self.assertEqual(Visit.query.one().summary["client"]["model"], "Pixel 9")
+            self.assertEqual(Event.query.count(), 5)
+            self.assertEqual(Event.query.filter_by(kind="copy_selection").one().label, "")
         export = admin.get("/admin/informes/prueba/lecturas.csv")
         self.assertIn(b"Acceso de prueba", export.data)
         self.assertIn(b"Cruces: 4", export.data)
+        self.assertIn(b"Pixel 9", export.data)
+        self.assertIn(b"Demora hasta primera apertura", export.data)
         self.assertIn(b"Bloques del informe", admin.get(f"{panel}/sesiones/{payload['visit']}").data)
         admin.post(panel, data={"_csrf_token": csrf(admin.get(panel)), "action": "pause", "invite": invite_id})
         self.assertEqual(guest.get(url).status_code, 410)

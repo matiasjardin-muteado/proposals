@@ -5,6 +5,8 @@
   const chapterTimes = new Map();
   const placeTimes = new Map();
   const depths = new Map();
+  const reportRoot = document.getElementById("page") || document.querySelector("main") || document.body;
+  const routed = reportRoot.id === "page";
   const lastInputLimit = 120_000;
   let previous = performance.now();
   let lastInput = previous;
@@ -17,12 +19,17 @@
   let starting = false;
   let disabled = false;
   let scrollQueued = false;
+  let platform = navigator.userAgentData?.platform || "";
+  let model = "";
+  let sentModel = "";
 
   const seconds = map => Object.fromEntries([...map].map(([key, ms]) => [key, Math.floor(ms / 1_000)]));
   const text = (value, limit = 100) => (value ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
   const snapshot = () => ({
     visit, chapter, active: Math.floor(total / 1_000),
-    chapters: seconds(chapterTimes), places: seconds(placeTimes), scrolls: Object.fromEntries(depths)
+    chapters: seconds(chapterTimes), places: seconds(placeTimes), scrolls: Object.fromEntries(depths),
+    client: {platform, model, viewport: innerWidth + "×" + innerHeight,
+      orientation: innerHeight >= innerWidth ? "Vertical" : "Horizontal"}
   });
 
   function settle() {
@@ -40,12 +47,17 @@
   }
 
   function measure() {
-    const cards = document.querySelectorAll("#page .card, #page .hero");
+    const cards = reportRoot.querySelectorAll(routed ? ".card, .hero" : "[data-track-section], section");
     const best = [...cards].map(card => {
       const rect = card.getBoundingClientRect();
       return {card, amount: Math.max(0, Math.min(innerHeight, rect.bottom) - Math.max(0, rect.top)) * rect.width};
     }).filter(r => r.amount > 0).sort((a,b) => b.amount-a.amount)[0];
     place = best ? text(best.card.querySelector("h2,h1")?.textContent, 80) : "";
+    if (!routed && best) {
+      chapter = text(best.card.getAttribute("data-track-section") || place || document.title);
+      if (!chapterTimes.has(chapter)) chapterTimes.set(chapter, 0);
+      place = "";
+    }
     if (chapter) {
       const available = document.documentElement.scrollHeight - innerHeight;
       const pct = available > 1 ? Math.max(0, Math.min(100, Math.round(100 * scrollY / available))) : 100;
@@ -67,6 +79,7 @@
   async function start() {
     if (started || starting || disabled || !visible) return;
     starting = true;
+    const openingModel = model;
     try {
       const response = await fetch(target, {
         method: "POST", headers: {"Content-Type":"application/json"}, credentials: "same-origin",
@@ -77,6 +90,10 @@
           referrer: document.referrer}),
       });
       started = response.ok;
+      if (started) {
+        sentModel = openingModel;
+        recordModel();
+      }
       if (response.status === 403) disabled = true;
     } catch {
       // The next periodic report retries opening the visit with the same identifier.
@@ -96,6 +113,12 @@
     }).catch(() => {});
   }
 
+  function recordModel() {
+    if (!started || !model || model === sentModel) return;
+    sentModel = model;
+    send("device_info");
+  }
+
   function view(open) {
     if (visible === open) return;
     settle();
@@ -106,6 +129,11 @@
 
   route();
   void start();
+  navigator.userAgentData?.getHighEntropyValues?.(["model"]).then(hints => {
+    platform = hints.platform || platform;
+    model = hints.model || "";
+    recordModel();
+  }).catch(() => { /* El navegador puede reservar el modelo. */ });
   window.addEventListener("hashchange", () => requestAnimationFrame(() => {
     route();
     lastInput = performance.now();
@@ -118,7 +146,10 @@
       scrollQueued = false;
       settle();
       lastInput = performance.now();
-      if (measure()) send("scroll");
+      const previousChapter = chapter;
+      const milestone = measure();
+      if (chapter !== previousChapter) send("chapter");
+      else if (milestone) send("scroll");
     });
   }, {passive:true});
   window.addEventListener("resize", () => { settle(); measure(); });
@@ -131,6 +162,21 @@
     send("exit", "", true);
   });
   window.addEventListener("pageshow", () => view(!document.hidden));
+  window.addEventListener("beforeprint", () => {
+    settle();
+    send("print_open", "", true);
+  });
+  window.addEventListener("afterprint", () => {
+    settle();
+    send("print_close", "", true);
+  });
+  document.addEventListener("copy", () => {
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && reportRoot.contains(selection.anchorNode)) {
+      settle();
+      send("copy_selection");
+    }
+  });
   for (const event of ["keydown", "pointerdown", "touchstart"]) {
     document.addEventListener(event, () => {
       settle();
