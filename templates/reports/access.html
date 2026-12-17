@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <title>{{ report.title }} · CARTAGO Encuestas</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='report-access.css') }}">
+</head>
+<body>
+  <main>
+    <header><b>CARTAGO</b><span>Encuestas</span></header>
+    <h1>{{ report.title }}</h1>
+    {% if state %}
+      <p role="status">Este acceso está {{ state|lower }}. Pedile un nuevo enlace a quien te lo envió.</p>
+    {% elif invitation %}
+      <p>Ingresá la clave que acompaña tu enlace para abrir el informe.</p>
+      <form method="post">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <label for="password">Clave de acceso</label>
+        <input id="password" name="password" type="password" maxlength="160" required autocomplete="current-password">
+        {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+        <button type="submit">Abrir informe</button>
+      </form>
+      <p class="notice">Al abrir el informe se registra el acceso asignado, el dispositivo, la ubicación aproximada y la actividad de lectura. El equipo de CARTAGO puede consultar estos registros.</p>
+    {% else %}
+      <p>Este informe se comparte con un enlace individual y una clave. Usá el enlace que te enviaron o pedile acceso al equipo de CARTAGO.</p>
+    {% endif %}
+  </main>
+</body>
+</html>

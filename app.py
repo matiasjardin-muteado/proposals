@@ -1,4 +1,5 @@
 import os
+import re
 import csv
 import json
 import secrets
@@ -18,15 +19,22 @@ from werkzeug.utils import secure_filename
 from database import (db, init_db, EmpresaModel, ClienteModel, DocumentoModel,
                       AccessKeyModel, SesionModel, TrackingEventModel, Cliente,
                       Documento, Empresa, AccessKey, TrackingStats, slugify)
+from survey_reports import reports
+from report_geo import warm_location_database
 
 app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY', 'dev-secret-key-change-in-prod')
+if os.environ.get('RAILWAY_ENVIRONMENT_ID'):
+    app.config.update(SESSION_COOKIE_SECURE=True, SESSION_COOKIE_SAMESITE="Lax")
+app.config["REPORT_EMAIL_READY"] = bool(os.environ.get("SMTP_HOST") and os.environ.get("NOTIFY_EMAILS"))
 ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', 'admin123')
 ADMIN_PASSWORD_HASH = os.environ.get('ADMIN_PASSWORD_HASH', '')
 
 init_db(app)
+app.register_blueprint(reports)
+warm_location_database()
 
-RESERVED_SLUGS = {'admin', 'favicon.ico', 'static', 't', 'robots.txt'}
+RESERVED_SLUGS = {'admin', 'favicon.ico', 'static', 't', 'robots.txt', 'informes'}
 
 DEFAULT_DOMAIN_MAP = {
     'documentos.muteado.com': 'muteado',
@@ -108,7 +116,7 @@ app.jinja_env.globals['csrf_token'] = csrf_token
 def _csrf_protect():
     if request.method != 'POST':
         return None
-    if request.endpoint in ('create_session', 'track_event'):
+    if request.endpoint in ('create_session', 'track_event', 'reports.activity'):
         return None
     form_token = request.form.get('_csrf_token', '')
     if not form_token or not hmac.compare_digest(form_token, session.get('_csrf_token', '')):
@@ -242,6 +250,8 @@ def _send_email_async(subject, body):
             app.logger.warning('No se pudo enviar email de notificacion: %s', exc)
 
     threading.Thread(target=worker, daemon=True).start()
+
+app.extensions["survey_report_notify"] = _send_email_async
 
 
 def _notify_document_open(documento, sesion, extra):
@@ -614,6 +624,9 @@ def admin_login():
             return render_template('admin/login.html'), 429
         if _admin_password_ok(request.form.get('password')):
             session['admin_logged_in'] = True
+            target = request.args.get('next', '')
+            if re.fullmatch(r'/admin/informes(?:/[a-z0-9\-]+)?', target):
+                return redirect(target)
             return redirect(url_for('admin_dashboard'))
         flash('Contraseña incorrecta')
     return render_template('admin/login.html')

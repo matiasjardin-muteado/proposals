@@ -381,6 +381,11 @@
       <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M18 8a6 6 0 01-7.743 5.743L8 16H5v3H2v-3.586l4.257-4.257A6 6 0 1118 8zm-6-2a2 2 0 100 4 2 2 0 000-4z" clip-rule="evenodd"/></svg>
       Claves internas
     </a>
+    <a href="{{ url_for('reports.admin_reports') }}"
+       class="{{ 'active' if request.blueprint == 'reports' else '' }}">
+      <svg viewBox="0 0 20 20" fill="currentColor"><path d="M3 16V9h3v7H3zm5 0V4h3v12H8zm5 0V7h3v9h-3z"/></svg>
+      Informes de Encuestas
+    </a>
   </nav>
   <div class="sidebar-footer">
     <a href="{{ url_for('admin_logout') }}">Cerrar sesión →</a>

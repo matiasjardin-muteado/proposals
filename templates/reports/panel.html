@@ -1,0 +1,99 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ report.title }} · Lecturas{% endblock %}
+{% block page_title %}{{ report.title }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='report-panel.css') }}">
+<div class="report-toolbar">
+  <a class="btn btn-ghost" href="{{ url_for('reports.admin_reports') }}">Informes</a>
+  <a class="btn btn-ghost" href="{{ url_for('reports.admin_csv', slug=report.slug) }}">Exportar lecturas CSV</a>
+</div>
+{% if created %}
+<section class="card report-share">
+  <h2>Acceso para {{ created.name }}</h2>
+  <p>Copiá el mensaje ahora. La clave se muestra al crearla o regenerarla.</p>
+  <label for="share-message">Mensaje para compartir</label>
+  <textarea id="share-message" rows="4" readonly>{{ report.title }}
+{{ link(report, created) }}
+Clave {{ password }}</textarea>
+  <button type="button" class="btn btn-primary" data-copy="share-message">Copiar enlace y clave</button>
+  <button type="button" class="btn btn-ghost" data-native-share="share-message" hidden>Compartir</button>
+  <span class="copy-status" role="status"></span>
+</section>
+{% endif %}
+<section class="card">
+  <h2>Crear acceso individual</h2>
+  <p class="report-muted">Cada acceso permite abrir este informe y registra sus lecturas. Enviá un acceso distinto a cada persona.</p>
+  <form method="post" class="report-create">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="action" value="create">
+    <div class="form-group"><label for="name">Destinatario</label><input id="name" name="name" maxlength="120" required></div>
+    <div class="form-group"><label for="channel">Canal de envío</label><select id="channel" name="channel">{% for channel in channels %}<option>{{ channel }}</option>{% endfor %}</select></div>
+    <div class="form-group"><label for="days">Vigencia en días</label><input id="days" name="days" type="number" value="30" min="1" max="365" required></div>
+    <button type="submit" class="btn btn-primary">Generar enlace y clave</button>
+  </form>
+</section>
+<section class="card">
+  <h2>Destinatarios y lecturas</h2>
+  <p class="report-muted">Las horas se muestran en horario de Salta. El tiempo visible se pausa si el informe queda en segundo plano o hay inactividad prolongada.</p>
+  <form method="get" class="report-toolbar">
+    <label for="q">Destinatario</label><input class="report-search" id="q" name="q" value="{{ query }}" maxlength="120">
+    <label for="opened">Aperturas</label><select id="opened" name="opened">
+      <option value="">Todas</option><option value="yes" {% if opened == 'yes' %}selected{% endif %}>Ya abrió</option>
+      <option value="no" {% if opened == 'no' %}selected{% endif %}>Pendiente</option>
+    </select>
+    <button class="btn btn-ghost">Filtrar</button>
+  </form>
+  {% for inv in invites %}
+    {% set visits = grouped[inv.id] %}
+    <article class="report-recipient">
+      <header>
+        <div><h3>{{ inv.name }}</h3><p>{{ state(inv) }} · {{ inv.channel }} · vence {{ local_time(inv.expires_at) }}</p></div>
+        <div><b>{{ visits|length }} {% if visits|length == 1 %}apertura{% else %}aperturas{% endif %}</b>
+        {% if visits %}<p>Última {{ local_time(visits[0].started_at) }}</p>{% else %}<p>Pendiente de apertura</p>{% endif %}</div>
+      </header>
+      <div class="report-toolbar">
+        <input id="invite-{{ inv.id }}" class="report-link" value="{{ link(report, inv) }}" readonly aria-label="Enlace para {{ inv.name }}">
+        <button type="button" class="btn btn-ghost" data-copy="invite-{{ inv.id }}">Copiar enlace</button><span class="copy-status" role="status"></span>
+        <form method="post">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="invite" value="{{ inv.public_id }}">
+          {% if state(inv) == "Habilitado" %}<button class="btn btn-ghost" name="action" value="pause">Pausar acceso</button>
+          {% elif state(inv) == "Pausado" %}<button class="btn btn-ghost" name="action" value="resume">Reactivar acceso</button>{% endif %}
+          {% if state(inv) != "Vencido" %}<button class="btn btn-ghost" name="action" value="rotate">Generar otra clave</button>{% endif %}
+        </form>
+      </div>
+      <details class="report-name">
+        <summary>Editar nombre del destinatario</summary>
+        <form method="post" class="report-toolbar">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="invite" value="{{ inv.public_id }}">
+          <label for="name-{{ inv.id }}">Nombre</label><input id="name-{{ inv.id }}" name="name" value="{{ inv.name }}" maxlength="120" required>
+          <button class="btn btn-ghost" name="action" value="rename">Guardar nombre</button>
+        </form>
+      </details>
+      {% if visits %}
+      <div class="table-wrap"><table>
+        <thead><tr><th>Apertura</th><th>Dispositivo</th><th>Ubicación aproximada</th><th>Tiempo visible</th><th>Capítulos</th><th></th></tr></thead>
+        <tbody>{% for visit in visits %}
+        <tr><td>{{ local_time(visit.started_at) }}</td><td>{{ visit.device }} · {{ visit.browser }}</td><td>{{ visit.location or 'Sin dato' }}</td>
+          <td>{{ duration(visit.summary.get("active")) }}</td><td>{{ visit.summary.get("chapters", {})|length }}</td>
+          <td><a href="{{ url_for('reports.admin_visit', slug=report.slug, visit_id=visit.id) }}">Ver recorrido</a></td></tr>
+        {% endfor %}</tbody>
+      </table></div>
+      {% endif %}
+    </article>
+  {% else %}<p>{% if query or opened %}No hay accesos para este filtro.{% else %}Todavía no generaste accesos.{% endif %}</p>{% endfor %}
+  <p class="report-muted"><a href="https://db-ip.com">Geolocalización aproximada por DB-IP</a>.</p>
+</section>
+<section class="card">
+  <h2>Aviso por correo</h2>
+  {% if config.get("REPORT_EMAIL_READY") %}
+    <form method="post" class="report-toolbar">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="notify">
+      <label><input type="checkbox" name="notify" value="yes" {% if report.notify %}checked{% endif %}> Avisar en la primera apertura de cada acceso</label>
+      <button class="btn btn-ghost" type="submit">Guardar</button>
+    </form>
+  {% else %}<p class="report-muted">Las primeras aperturas aparecen en el panel. El aviso por correo se habilita cuando Documentos tenga configurado un remitente.</p>{% endif %}
+</section>
+<script src="{{ url_for('static', filename='report-panel.js') }}" defer></script>
+{% endblock %}

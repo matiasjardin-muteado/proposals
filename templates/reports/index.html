@@ -1,0 +1,22 @@
+{% extends "admin/base.html" %}
+{% block title %}Informes de Encuestas{% endblock %}
+{% block page_title %}Informes de Encuestas{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="card-title">Informes publicados</div>
+  {% for item in items %}
+    <p><a class="btn btn-ghost" href="{{ url_for('reports.admin_panel', slug=item.slug) }}">{{ item.title }}</a> · {{ local_time(item.published_at) }}</p>
+  {% else %}<p>Todavía no hay informes.</p>{% endfor %}
+</div>
+<div class="card">
+  <div class="card-title">Publicar un informe</div>
+  <form method="post" enctype="multipart/form-data">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <div class="form-group"><label for="title">Título</label><input id="title" name="title" maxlength="160" required></div>
+    <div class="form-group"><label for="slug">Dirección corta</label><input id="slug" name="slug" pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="75" required></div>
+    <div class="form-group"><label for="html">HTML del informe</label><input type="file" id="html" name="html" accept=".html,text/html" required></div>
+    <label><input type="checkbox" name="replace" value="yes"> Actualizar el HTML si la dirección ya existe</label>
+    <p><button class="btn btn-primary" type="submit">Guardar informe</button></p>
+  </form>
+</div>
+{% endblock %}
