@@ -13,13 +13,15 @@ db = SQLAlchemy()
 def init_db(app):
     url = os.environ.get('DATABASE_URL', 'sqlite:///proposals.db')
     if url.startswith('postgres://'):
-        url = url.replace('postgres://', 'postgresql://', 1)
+        url = url.replace('postgres://', 'postgresql+psycopg2://', 1)
+    elif url.startswith('postgresql://'):
+        url = url.replace('postgresql://', 'postgresql+psycopg2://', 1)
     app.config['SQLALCHEMY_DATABASE_URI'] = url
     app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
     app.config['MAX_CONTENT_LENGTH'] = 25 * 1024 * 1024
     db.init_app(app)
     with app.app_context():
-        if url.startswith('postgresql://'):
+        if db.engine.dialect.name == 'postgresql':
             _init_postgres_schema()
         else:
             _create_schema()
