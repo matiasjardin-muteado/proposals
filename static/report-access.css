@@ -13,5 +13,4 @@ input, button { font: inherit; min-height: 46px; border-radius: 9px; padding: 8p
 input { min-width: 0; border: 1px solid #aba696; color: #151813; }
 button { margin-top: 4px; border: 0; cursor: pointer; background: #3f473c; color: #fff; font-weight: 700; }
 :focus-visible { outline: 3px solid #287b90; outline-offset: 3px; }
-.notice { margin: 18px 0 0; padding-top: 14px; border-top: 1px solid #ded8cc; color: #56584e; font-size: .85rem; }
 .error { margin: 0; color: #883b2d; }
